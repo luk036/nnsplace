@@ -125,6 +125,27 @@ def create_flow_graph(hyprgraph: Netlist) -> TinyDiGraph:
     :type hyprgraph: Netlist
     :return: a flow graph, which is represented as a TinyDiGraph object.
 
+    Examples:
+        >>> from netlistx.netlist import create_drawf
+        >>> graph = create_flow_graph(create_drawf())
+        >>> type(graph).__name__
+        'DiGraph'
+        >>> graph.graph["num_modules"]
+        7
+        >>> class TinyNetlist:
+        ...     modules = range(3)
+        ...     num_modules = 3
+        ...     num_pads = 1
+        ...     nets = ["n1"]
+        ...     ugraph = {"n1": [0, 1, 2]}
+        ...     module_weight = {0: 1, 1: 1, 2: 0}
+        >>> type(create_flow_graph(TinyNetlist())).__name__
+        'TinyDiGraph'
+        >>> class Driven(TinyNetlist):
+        ...     net_driver = {"n1": 2}
+        >>> driven = create_flow_graph(Driven())
+        >>> (2, 0) in driven.edges(), (2, 1) in driven.edges()
+        (True, True)
     """
     if isinstance(hyprgraph.modules, range):
         ugraph = TinyDiGraph(
@@ -170,6 +191,17 @@ class _HowardsCost(MinParametricAPI[Any, Any, Any]):
 
     Each arc is a NetworkX edge attribute dict (e.g. ``{"cost": ...}``) from
     the flow graph, so the per-edge cost is read straight off the arc object.
+
+    Examples:
+        >>> from random import seed
+        >>> from netlistx.netlist import create_drawf
+        >>> seed(0)
+        >>> placer = NnsPlacer(create_drawf(), NnsConfig(32, 32))
+        >>> cost = _HowardsCost(placer, 0)
+        >>> cost.distance(Fraction(1, 2), {"cost": 3})
+        -3
+        >>> cost.zero_cancel([{"cost": 2}, {"cost": 4}])
+        Fraction(3, 1)
     """
 
     def __init__(self, placer: "NnsPlacer", axis: int) -> None:
@@ -200,6 +232,14 @@ class PlacerState:
 
     ``optimize``/``run`` snapshot the working state before each iteration
     and restore it when the objective does not improve.
+
+    Examples:
+        >>> state = PlacerState([{0: 1}, {0: 2}], [[1], [2]])
+        >>> place = [{0: 9}, {0: 9}]
+        >>> count = [[9], [9]]
+        >>> state.restore(place, count)
+        >>> place, count
+        ([{0: 1}, {0: 2}], [[1], [2]])
     """
 
     def __init__(self, place: List[Dict[Any, int]], count: List[List[int]]) -> None:
@@ -234,6 +274,17 @@ def _min_weight_full_matching(
     is unchanged.  Returns ``None`` when the structure is disconnected, a
     module is isolated, or no full matching exists (the caller then widens the
     window), matching the old exception contract.
+
+    Examples:
+        >>> matching = _min_weight_full_matching(
+        ...     [0, 1],
+        ...     {0: {2: 1, 3: 1}, 1: {2: 1, 3: 1}},
+        ...     {2: [0, 1], 3: [0, 1]},
+        ... )
+        >>> sorted(matching)
+        [0, 1, 2, 3]
+        >>> _min_weight_full_matching([0], {0: {}}, {}) is None
+        True
     """
     color: Dict[Any, int] = {}
     roots = 0
@@ -372,6 +423,18 @@ class WireLengthModel:
     Owns the objective functions so the placer can be configured with a
     different cost model (e.g. timing/congestion aware) without touching
     the optimizer.  Kept integer-exact: every metric is an integer.
+
+    Examples:
+        >>> import networkx as nx
+        >>> model = WireLengthModel((2, 3))
+        >>> model.cost(3, 0), model.cost_inv(6, 1)
+        (6, Fraction(2, 1))
+        >>> graph = nx.DiGraph([(0, 1)])
+        >>> place = [{0: 0, 1: 1}, {0: 0, 1: 2}]
+        >>> model.worst_wirelength(graph, place)
+        8
+        >>> model.worst_wirelength_of(graph, 0, place)
+        8
     """
 
     def __init__(self, delta: Tuple[int, int]) -> None:
@@ -431,6 +494,75 @@ class NnsPlacer:
     It takes a netlist and configuration, then iteratively optimizes module
     placement on a grid to minimize wire length, handles legalization,
     and assigns I/O pads.
+
+    Examples:
+        >>> from random import seed
+        >>> from netlistx.netlist import create_drawf
+        >>> seed(0)
+        >>> placer = NnsPlacer(create_drawf(), NnsConfig(32, 32))
+        >>> place = [{}, {}]
+        >>> placer.init_placement(place)
+        >>> placer.io_assign(place)
+        >>> placer.calc_total_hull_length(place[0], 0) >= 0
+        True
+        >>> placer.calc_total_HPWL(place) > 0
+        True
+        >>> placer.calc_worst_wirelength(place) > 0
+        True
+        >>> placer.calc_worst_wirelength_v("a0", place) >= 0
+        True
+        >>> isinstance(placer.choose_nearest_iopad_vp(place, "p1", 0), tuple)
+        True
+        >>> place[0]["p1"] = placer.cfg.grid[0] + 1
+        >>> placer.legalize_iopad(place, 0)
+        >>> placer.run(place, 2)[0] >= 0
+        True
+        >>> placer.cost(1, 0), placer.cost_inv(40, 0)
+        (1, Fraction(40, 1))
+        >>> placer.legalize_modules(place, 0)
+        >>> placer.legalize_modules(place, 1)
+        >>> placer.optimize(place, 2)[0] >= 0
+        True
+        >>> placer.run(place, 3)[0] >= 0
+        True
+
+        A crowded row is spread by the legalizer:
+
+        >>> class Tiny:
+        ...     modules = range(3)
+        ...     num_modules = 3
+        ...     num_pads = 0
+        ...     nets = []
+        ...     ugraph = {}
+        ...     module_weight = {0: 1, 1: 1, 2: 1}
+        ...     def __iter__(self):
+        ...         return iter(self.modules)
+        ...     def number_of_modules(self):
+        ...         return self.num_modules
+        >>> small = NnsPlacer(Tiny(), NnsConfig(6, 6))
+        >>> crowded = [{0: 0, 1: 0, 2: 0}, {0: 0, 1: 0, 2: 0}]
+        >>> small.legalize([0, 1], crowded, 1)
+        >>> len({crowded[1][v] for v in (0, 1)})
+        2
+
+        A bucket too wide for the local window falls back to a global search:
+
+        >>> class Crowd:
+        ...     modules = range(70)
+        ...     num_modules = 70
+        ...     num_pads = 0
+        ...     nets = []
+        ...     ugraph = {}
+        ...     module_weight = {i: 1 for i in range(70)}
+        ...     def __iter__(self):
+        ...         return iter(self.modules)
+        ...     def number_of_modules(self):
+        ...         return self.num_modules
+        >>> crowded_placer = NnsPlacer(Crowd(), NnsConfig(100, 100))
+        >>> row = [{i: 20 for i in range(70)}, {i: i % 10 for i in range(70)}]
+        >>> crowded_placer.legalize(list(range(70)), row, 1)
+        >>> len({row[1][i] for i in range(70)})
+        70
     """
 
     # TODO: handle optimization aware of I/O pad, DSP, SRAM

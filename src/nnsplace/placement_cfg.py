@@ -4,7 +4,61 @@ from typing import Any, Optional
 
 
 class NnsConfig:
-    """No-Nonsense Placement configuration"""
+    """No-Nonsense Placement configuration
+
+    Examples:
+        >>> cfg = NnsConfig(10, 10)
+        >>> cfg.grid, cfg.delta
+        ((10, 10), (1, 1))
+        >>> cfg.reserved_col is None
+        True
+        >>> NnsConfig(30, 30).reserved_col
+        27
+        >>> NnsConfig(10, 10, reserved_col=3).reserved_col
+        3
+        >>> NnsConfig(10, 10, line_cap_ratio=2.0).line_cap_ratio
+        2.0
+        >>> NnsConfig(10, 10, neighborhood=3).neighborhood
+        3
+        >>> NnsConfig(10, 10, max_neighborhood=5).max_neighborhood
+        5
+        >>> NnsConfig(2, 10)
+        Traceback (most recent call last):
+            ...
+        ValueError: Grid width must be at least 3, got 2
+        >>> NnsConfig(10, 2)
+        Traceback (most recent call last):
+            ...
+        ValueError: Grid height must be at least 3, got 2
+        >>> NnsConfig(10, 10, delta_x=0)
+        Traceback (most recent call last):
+            ...
+        ValueError: delta_x must be positive, got 0
+        >>> NnsConfig(10, 10, delta_y=0)
+        Traceback (most recent call last):
+            ...
+        ValueError: delta_y must be positive, got 0
+        >>> NnsConfig(10, 10, reserved_col=99)
+        Traceback (most recent call last):
+            ...
+        ValueError: reserved_col must be between 1 and 10, got 99
+        >>> NnsConfig(10, 10, line_cap_ratio=0)
+        Traceback (most recent call last):
+            ...
+        ValueError: line_cap_ratio must be positive, got 0
+        >>> NnsConfig(10, 10, neighborhood=0)
+        Traceback (most recent call last):
+            ...
+        ValueError: neighborhood must be positive, got 0
+        >>> NnsConfig(10, 10, max_neighborhood=0)
+        Traceback (most recent call last):
+            ...
+        ValueError: max_neighborhood must be positive, got 0
+        >>> cfg.nope
+        Traceback (most recent call last):
+            ...
+        AttributeError: 'NnsConfig' has no attribute 'nope'
+    """
 
     DEFAULT_RESERVED_COL: int = 27  # Column reserved for DSP/SRAM
 
