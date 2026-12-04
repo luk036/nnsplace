@@ -28,7 +28,7 @@ jobs:
           pip install git+https://github.com/luk036/digraphx.git
           pip install git+https://github.com/luk036/physdes-py.git
           pip install git+https://github.com/luk036/netlistx.git
-          python setup.py develop
+          pip install -e .
 
       - name: Lint with flake8
         run: |
