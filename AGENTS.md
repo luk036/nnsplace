@@ -93,7 +93,7 @@ tox -e linkcheck              # Check for broken links
 - Test functions use `test_` prefix and return `-> None`
 
 ### Python Version
-- CI targets Python 3.10 (python-app) and 3.10/3.11 (multi-platforms)
+- CI targets Python 3.12 (python-app) and 3.11/3.12 (multi-platforms)
 - mypy configured for Python 3.14
 
 ### Pre-commit Hooks (Active)
