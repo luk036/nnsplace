@@ -229,8 +229,6 @@ def routed_svg(netlist, place, gx, gy, hseg, vseg) -> str:
 
 
 def main() -> None:
-    from netlistx.netlist import Netlist
-
     import nnsplace.placement_cfg as cfg_module
     from nnsplace.placement import NnsPlacer
 
