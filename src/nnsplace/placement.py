@@ -243,15 +243,13 @@ class PlacerState:
     """
 
     def __init__(self, place: List[Dict[Any, int]], count: List[List[int]]) -> None:
-        self._place = [place[0].copy(), place[1].copy()]
-        self._count = [count[0].copy(), count[1].copy()]
+        self._place = [axis_place.copy() for axis_place in place]
+        self._count = [axis_count.copy() for axis_count in count]
 
     def restore(self, place: List[Dict[Any, int]], count: List[List[int]]) -> None:
         """Roll ``place`` and ``count`` back to the captured state."""
-        place[0] = self._place[0]
-        place[1] = self._place[1]
-        count[0] = self._count[0]
-        count[1] = self._count[1]
+        place[:] = self._place
+        count[:] = self._count
 
 
 def _min_weight_full_matching(
@@ -452,8 +450,9 @@ class WireLengthModel:
             for v in ugraph.neighbors(u):
                 if u > v:  # only need to calculate one of the two edges
                     continue
-                gruv = self.cost(abs(place[0][v] - place[0][u]), 0) + self.cost(
-                    abs(place[1][v] - place[1][u]), 1
+                gruv = sum(
+                    self.cost(abs(place[axis][v] - place[axis][u]), axis)
+                    for axis in range(2)
                 )
                 if worst_wire < gruv:
                     worst_wire = gruv
@@ -464,8 +463,9 @@ class WireLengthModel:
     ) -> int:
         worst_wire = 0
         for w in ugraph.neighbors(v):
-            gruv = self.cost(abs(place[0][v] - place[0][w]), 0) + self.cost(
-                abs(place[1][v] - place[1][w]), 1
+            gruv = sum(
+                self.cost(abs(place[axis][v] - place[axis][w]), axis)
+                for axis in range(2)
             )
             if worst_wire < gruv:
                 worst_wire = gruv
@@ -482,9 +482,7 @@ class WireLengthModel:
         return total_hull_length * self.delta[axis]
 
     def total_hpwl(self, hyprgraph: Netlist, place: List[Dict[Any, int]]) -> int:
-        return self.hull_length(hyprgraph, place[0], 0) + self.hull_length(
-            hyprgraph, place[1], 1
-        )
+        return sum(self.hull_length(hyprgraph, place[axis], axis) for axis in range(2))
 
 
 class NnsPlacer:
@@ -594,9 +592,8 @@ class NnsPlacer:
         self.cfg = cfg
         self._wlm = WireLengthModel(cfg.delta)
         self.count = [
-            [0 for _ in range(cfg.grid[0] + 2)],  # plus 2 I/O
-            [0 for _ in range(cfg.grid[1] + 2)],
-        ]  # two lists
+            [0 for _ in range(cfg.grid[axis] + 2)] for axis in range(2)
+        ]  # two lists (plus 2 I/O positions)
         # physical per-line capacity of the core grid (minus a reserved column)
         reserved_slots = 1 if cfg.reserved_col is not None else 0
         self.grid_limit = [cfg.grid[1], cfg.grid[0] - reserved_slots]
@@ -604,17 +601,14 @@ class NnsPlacer:
         if isinstance(ratio, (int, float)) and not isinstance(ratio, bool):
             num_cells = hyprgraph.number_of_modules() - hyprgraph.num_pads
             cap = math.ceil(math.sqrt(num_cells) * ratio)
-            self.limit = [min(self.grid_limit[0], cap), min(self.grid_limit[1], cap)]
+            self.limit = [min(grid_limit, cap) for grid_limit in self.grid_limit]
         else:
             self.limit = list(self.grid_limit)
         # I/O edge capacity: an edge needs at most half the pads (two opposite
         # edges then always suffice), bounded by the grid capacity
         num_pads = getattr(hyprgraph, "num_pads", 0)
         io_cap = math.ceil(num_pads / 2) if num_pads else max(self.grid_limit)
-        self.io_limit = [
-            min(self.grid_limit[0], io_cap),
-            min(self.grid_limit[1], io_cap),
-        ]
+        self.io_limit = [min(grid_limit, io_cap) for grid_limit in self.grid_limit]
         self.reserved_col = cfg.reserved_col
         # assume col 27 is preserved for DSP or SRAM
         self.ugraph = create_flow_graph(hyprgraph)

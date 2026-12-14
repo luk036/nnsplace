@@ -209,3 +209,25 @@ class TestNnsPlacer:
         assert placer.grid_limit == [100, 99]
         assert placer.limit == [100, 99]  # no ratio -> grid capacity
         assert placer.io_limit == [1, 1]
+
+    def test_optimize_visits_x_axis_before_y_axis(
+        self,
+        mock_netlist: Any,
+        mock_nnsconfig: Any,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        """The axis template uses x (axis 0) as the model, then y (axis 1)."""
+        placer = NnsPlacer(mock_netlist, mock_nnsconfig)
+        place: list[dict[Any, int]] = [
+            {0: 0, 1: 1, 2: 2, 3: 3, 4: 4},
+            {0: 0, 1: 1, 2: 2, 3: 3, 4: 4},
+        ]
+        visited: list[int] = []
+        monkeypatch.setattr(
+            placer, "_optimize_axis", lambda _place, axis: visited.append(axis)
+        )
+        monkeypatch.setattr(placer, "calc_worst_wirelength", lambda _place: 0)
+
+        placer.optimize(place, max_iters=1)
+
+        assert visited == [0, 1]

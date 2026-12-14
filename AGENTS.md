@@ -70,6 +70,27 @@ tox -e linkcheck              # Check for broken links
   ```
 - Use `# type: ignore` for untyped external deps (mywheel, digraphx, netlistx, physdes)
 
+### Axis Template Convention
+
+Every rectilinear placement operation is written **once** as a template
+parameterized by `axis` (`0` = x, `1` = y). Do not add separate `*_x` / `*_y`
+function bodies: the x direction is the model, and callers run axis `0` before
+axis `1`.
+
+```python
+def apply_howard(self, place, axis): ...      # single implementation
+def legalize_modules(self, place, axis): ...  # single implementation
+
+def optimize(self, place, max_iters=200):
+    ...
+    self._optimize_axis(place, 0)  # x first
+    self._optimize_axis(place, 1)  # y second
+```
+
+Genuine x-only constraints (for example `reserved_col` on axis `0`) branch on
+`axis` locally; they are not duplicated bodies. `tests/test_placement.py`
+asserts the `0`-then-`1` visit order.
+
 ### Docstrings
 - **Primary style**: Sphinx/reStructuredText with `:param:`, `:type:`, `:return:`
 - Include `>>>` doctest examples in method docstrings (using Mock netlists)
