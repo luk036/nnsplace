@@ -450,9 +450,8 @@ class WireLengthModel:
             for v in ugraph.neighbors(u):
                 if u > v:  # only need to calculate one of the two edges
                     continue
-                gruv = sum(
-                    self.cost(abs(place[axis][v] - place[axis][u]), axis)
-                    for axis in range(2)
+                gruv = self.cost(abs(place[0][v] - place[0][u]), 0) + self.cost(
+                    abs(place[1][v] - place[1][u]), 1
                 )
                 if worst_wire < gruv:
                     worst_wire = gruv
@@ -463,9 +462,8 @@ class WireLengthModel:
     ) -> int:
         worst_wire = 0
         for w in ugraph.neighbors(v):
-            gruv = sum(
-                self.cost(abs(place[axis][v] - place[axis][w]), axis)
-                for axis in range(2)
+            gruv = self.cost(abs(place[0][v] - place[0][w]), 0) + self.cost(
+                abs(place[1][v] - place[1][w]), 1
             )
             if worst_wire < gruv:
                 worst_wire = gruv
@@ -482,7 +480,9 @@ class WireLengthModel:
         return total_hull_length * self.delta[axis]
 
     def total_hpwl(self, hyprgraph: Netlist, place: List[Dict[Any, int]]) -> int:
-        return sum(self.hull_length(hyprgraph, place[axis], axis) for axis in range(2))
+        return self.hull_length(hyprgraph, place[0], 0) + self.hull_length(
+            hyprgraph, place[1], 1
+        )
 
 
 class NnsPlacer:

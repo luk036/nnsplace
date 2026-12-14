@@ -89,7 +89,8 @@ def optimize(self, place, max_iters=200):
 
 Genuine x-only constraints (for example `reserved_col` on axis `0`) branch on
 `axis` locally; they are not duplicated bodies. `tests/test_placement.py`
-asserts the `0`-then-`1` visit order.
+asserts the `0`-then-`1` visit order. If the shared body is only one or two
+lines, duplicating the x and y terms is usually simpler and clearer.
 
 ### Docstrings
 - **Primary style**: Sphinx/reStructuredText with `:param:`, `:type:`, `:return:`
