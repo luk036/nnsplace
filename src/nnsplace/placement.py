@@ -92,7 +92,7 @@ import math
 from abc import ABC, abstractmethod
 from fractions import Fraction
 from random import shuffle
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, Iterable, Iterator, List, Mapping, Optional, Tuple, Union
 
 import networkx as nx
 import numpy as np
@@ -107,7 +107,7 @@ from .placement_cfg import NnsConfig
 logger = logging.getLogger(__name__)
 
 
-def create_flow_graph(hyprgraph: Netlist) -> TinyDiGraph:
+def create_flow_graph(hyprgraph: Netlist) -> nx.DiGraph:
     """
     The function `create_flow_graph` takes a netlist and creates a flow graph by adding edges between
     modules based on their connections in the netlist.
@@ -123,7 +123,7 @@ def create_flow_graph(hyprgraph: Netlist) -> TinyDiGraph:
         description of the connections between different modules or cells in a circuit design. The `Netlist`
         class likely has attributes such as `modules`, `num_modules`, `num_pads`.
     :type hyprgraph: Netlist
-    :return: a flow graph, which is represented as a TinyDiGraph object.
+    :return: a TinyDiGraph for dense integer IDs, otherwise a NetworkX DiGraph.
 
     """
     if isinstance(hyprgraph.modules, range):
@@ -137,7 +137,13 @@ def create_flow_graph(hyprgraph: Netlist) -> TinyDiGraph:
         )
         ugraph.add_nodes_from(hyprgraph.modules)
 
-    # Assume a list of modules = a list of cells appends with a list of pads
+    for u, v in _flow_arcs(hyprgraph):
+        ugraph.add_edge(u, v)
+    return ugraph
+
+
+def _flow_arcs(hyprgraph: Netlist) -> Iterator[Tuple[Any, Any]]:
+    """Yield arcs in insertion order, which determines the solver's tie breaks."""
     net_driver = getattr(hyprgraph, "net_driver", None)
 
     for net in hyprgraph.nets:
@@ -153,23 +159,22 @@ def create_flow_graph(hyprgraph: Netlist) -> TinyDiGraph:
                         and hyprgraph.module_weight[driver] == 0
                     ):
                         continue  # ignore pad to pad connections
-                    ugraph.add_edge(driver, sink)
-                    ugraph.add_edge(sink, driver)
+                    yield driver, sink
+                    yield sink, driver
                 continue
         for v1 in members:
             for v2 in members:
                 if hyprgraph.module_weight[v2] == 0:  # whatever check io pad
                     continue  # ignore pad to pad connections
-                ugraph.add_edge(v1, v2)
-                ugraph.add_edge(v2, v1)
-    return ugraph
+                yield v1, v2
+                yield v2, v1
 
 
 class _HowardsCost(MinParametricAPI[Any, Any, Any]):
     """Cost model bridging NnsPlacer edge costs to MinParametricSolver.
 
-    Each arc is a NetworkX edge attribute dict (e.g. ``{"cost": ...}``) from
-    the flow graph, so the per-edge cost is read straight off the arc object.
+    Arc attributes are read-only during a solve, so arcs of the same length
+    can share a cost record.
     """
 
     def __init__(self, placer: "NnsPlacer", axis: int) -> None:
@@ -366,6 +371,9 @@ class GlobalSlotLegalizer(Legalizer):
         return _min_weight_full_matching(lst, edges, slot_adj)
 
 
+_FlowGraph = Union[nx.DiGraph, Mapping[Any, Iterable[Any]]]
+
+
 class WireLengthModel:
     """Strategy computing the linear (delta-scaled) wire-length metrics.
 
@@ -383,10 +391,10 @@ class WireLengthModel:
     def cost_inv(self, cost: int, axis: int) -> Fraction:
         return Fraction(cost, self.delta[axis])
 
-    def worst_wirelength(self, ugraph: nx.DiGraph, place: List[Dict[Any, int]]) -> int:
+    def worst_wirelength(self, ugraph: _FlowGraph, place: List[Dict[Any, int]]) -> int:
         worst_wire = 0
         for u in ugraph:
-            for v in ugraph.neighbors(u):
+            for v in ugraph[u]:
                 if u > v:  # only need to calculate one of the two edges
                     continue
                 gruv = self.cost(abs(place[0][v] - place[0][u]), 0) + self.cost(
@@ -397,10 +405,10 @@ class WireLengthModel:
         return worst_wire
 
     def worst_wirelength_of(
-        self, ugraph: nx.DiGraph, v: Any, place: List[Dict[Any, int]]
+        self, ugraph: _FlowGraph, v: Any, place: List[Dict[Any, int]]
     ) -> int:
         worst_wire = 0
-        for w in ugraph.neighbors(v):
+        for w in ugraph[v]:
             gruv = self.cost(abs(place[0][v] - place[0][w]), 0) + self.cost(
                 abs(place[1][v] - place[1][w]), 1
             )
@@ -484,19 +492,38 @@ class NnsPlacer:
             min(self.grid_limit[1], io_cap),
         ]
         self.reserved_col = cfg.reserved_col
-        # assume col 27 is preserved for DSP or SRAM
-        self.ugraph = create_flow_graph(hyprgraph)
-        self._adj: Optional[Dict[Any, Any]] = None
-        self._nbrs: Dict[Any, List[Any]] = {}
+        # Placement and the solver both need only outgoing arcs. Duplicate
+        # arcs retain their first insertion order, as in DiGraph.add_edge.
+        self._ugraph: Optional[nx.DiGraph] = None
+        self._adj: Dict[Any, Any] = {u: {} for u in hyprgraph.modules}
+        empty: Dict[str, int] = {}
+        for u, v in _flow_arcs(hyprgraph):
+            self._adj[u][v] = empty
         self._local_legalizer = LocalWindowLegalizer(self)
         self._global_legalizer = GlobalSlotLegalizer(self)
 
-    def _neighbors_of(self, v: Any) -> List[Any]:
-        nbrs = self._nbrs.get(v)
-        if nbrs is None:
-            nbrs = list(self.ugraph.neighbors(v))
-            self._nbrs[v] = nbrs
-        return nbrs
+    @property
+    def ugraph(self) -> nx.DiGraph:
+        """Build the mutable NetworkX graph only when a caller needs it.
+
+        Each edge gets independent attributes. From then on, placement uses
+        the graph's live adjacency so edits remain visible in both directions.
+        """
+        if self._ugraph is not None:
+            return self._ugraph
+        # Grouping arcs by source would change the order of predecessors.
+        graph = create_flow_graph(self.hyprgraph)
+        for u, row in self._adj.items():
+            for v, attrs in row.items():
+                if attrs:
+                    graph[u][v].update(attrs)
+        self.ugraph = graph
+        return graph
+
+    @ugraph.setter
+    def ugraph(self, graph: nx.DiGraph) -> None:
+        self._ugraph = graph
+        self._adj = graph.adj
 
     def init_placement(self, place: List[Dict[Any, int]]) -> None:
         """
@@ -646,7 +673,7 @@ class NnsPlacer:
         >>> placer.calc_worst_wirelength(place)
         6
         """
-        return self._wlm.worst_wirelength(self.ugraph, place)
+        return self._wlm.worst_wirelength(self._adj, place)
 
     def calc_worst_wirelength_v(self, v: Any, place: List[Dict[Any, int]]) -> int:
         """
@@ -679,7 +706,7 @@ class NnsPlacer:
         >>> placer.calc_worst_wirelength_v(2, place)
         6
         """
-        return self._wlm.worst_wirelength_of(self.ugraph, v, place)
+        return self._wlm.worst_wirelength_of(self._adj, v, place)
 
     def calc_total_hull_length(self, dist: Dict[Any, int], axis: int) -> int:
         """
@@ -790,25 +817,29 @@ class NnsPlacer:
             self.count[axis][from_where] -= 1
             return True
 
-        # TODO: should provide an API for calling the (monotone) wire-model
-        # dt[0] * abs(p[0][i] - p[0][j]) + dt[1] * abs(p[1][i] - p[1][j]) < r
+        # For this pass, cost depends only on separation on the fixed axis.
+        # Replace shared records each pass, but update public edges in place.
+        compact = self._ugraph is None
         worst = 0
-        for u in self.ugraph:
-            for v in self.ugraph.neighbors(u):
-                gruv = abs(place[oppo][v] - place[oppo][u])
-                self.ugraph[u][v]["cost"] = self.cost(gruv, oppo)
-                if worst < gruv:
-                    worst = gruv
-        # digraphx needs a {u: {v: attr}} adjacency whose arc objects are the
-        # edge attr dicts.  The flow graph's per-node adjacency dicts are live
-        # and never grow after construction (only "cost" attrs mutate), so
-        # reference them directly instead of copying the graph.
-        adj = self._adj
-        if adj is None:
-            adj = {u: self.ugraph[u] for u in self.ugraph}
-            self._adj = adj
-        solver = MinParametricSolver(adj, _HowardsCost(self, axis))
-        return solver.run(place[axis], Fraction(worst), update_ok)
+        costs: Dict[int, Dict[str, int]] = {}
+        positions = place[oppo]
+        for u, row in self._adj.items():
+            for v in row:
+                length = abs(positions[v] - positions[u])
+                if compact:
+                    if length not in costs:
+                        costs[length] = {"cost": self.cost(length, oppo)}
+                    row[v] = costs[length]
+                else:
+                    row[v]["cost"] = self.cost(length, oppo)
+                if worst < length:
+                    worst = length
+        solver = MinParametricSolver(self._adj, _HowardsCost(self, axis))
+        ratio, cycle = solver.run(place[axis], Fraction(worst), update_ok)
+        # Do not expose shared records through the returned critical cycle.
+        if compact:
+            cycle = [arc.copy() for arc in cycle]
+        return ratio, cycle
 
     def add_bipartite_edge(
         self,
@@ -842,7 +873,7 @@ class NnsPlacer:
         value at ``p0``.
         """
         p0 = place[axis][v]
-        nbrs = [w for w in self._neighbors_of(v) if w != v]
+        nbrs = [w for w in self._adj[v] if w != v]
         if not nbrs:
             return p0, [], [], [], 0
         oppo = axis ^ 1
@@ -1048,7 +1079,7 @@ class NnsPlacer:
         """
         bucket: List[List[int]] = [list() for _ in range(self.cfg.grid[axis ^ 1] + 2)]
         dist = place[axis ^ 1]
-        for v in self.ugraph:
+        for v in self._adj:
             bucket[dist[v]].append(v)
         for lst in filter(lambda lst: lst, bucket):  # lst is not null or empty
             self.legalize(lst, place, axis)
@@ -1091,7 +1122,7 @@ class NnsPlacer:
         min0 = 1000000000000
         max1 = -1000000000000
         min1 = 1000000000000
-        for vi in self.ugraph.neighbors(vp):
+        for vi in self._adj[vp]:
             li0 = dx * place[axis][vi]
             li1 = dx * (grid - place[axis][vi])
             ui = dy * place[oppo][vi]

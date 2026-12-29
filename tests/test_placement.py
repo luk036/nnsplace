@@ -109,6 +109,58 @@ class TestNnsPlacer:
         assert placer.limit == [10, 29]
         assert isinstance(placer.ugraph, TinyDiGraph)
 
+    def test_compact_flow_costs(self, mock_netlist: Any) -> None:
+        """A solve only needs one cost record per distinct separation."""
+        placer = NnsPlacer(mock_netlist, NnsConfig(10, 10, 3, 7))
+        place = [{i: i + 1 for i in range(5)}, {i: 1 for i in range(5)}]
+        placer.count[0][1:6] = [1] * 5
+        placer.count[1][1] = 5
+        _, cycle = placer.apply_howard(place, 1)
+        arcs = [arc for row in placer._adj.values() for arc in row.values()]
+        assert {arc["cost"] for arc in arcs} == {0, 3, 6}
+        assert len({id(arc) for arc in arcs}) == 3
+
+        # Returned cycle records must not leak shared mutable state.
+        assert cycle == [{"cost": 6}, {"cost": 6}]
+        cycle[0]["cost"] = -1
+        assert cycle[1]["cost"] == 6
+        assert all(arc["cost"] >= 0 for arc in arcs)
+
+        # Reading the public graph must give every arc independent attributes.
+        graph = placer.ugraph
+        assert isinstance(graph, TinyDiGraph)
+        assert graph[0][1] == {"cost": 3}
+        graph[0][1]["label"] = "forward"
+        assert graph[1][0] == {"cost": 3}
+        placer.apply_howard(place, 0)
+        assert placer.ugraph is graph
+        expected = 7 * abs(place[1][0] - place[1][1])
+        assert graph[0][1] == {"cost": expected, "label": "forward"}
+        assert graph[1][0] == {"cost": expected}
+
+    def test_flow_order_and_public_edits(self) -> None:
+        """Keep the driver order, duplicate suppression and isolated modules."""
+        modules = ["driver", "b", "a", "isolated"]
+        nets = {"n0": ["a", "driver", "b"], "n1": ["b", "driver"]}
+        netlist = MockNetlist(
+            modules, 4, 0, nets, list(nets), dict.fromkeys(modules, 1)
+        )
+        netlist.net_driver = {"n0": "driver", "n1": "driver"}
+        placer = NnsPlacer(netlist, NnsConfig(10, 10))
+        place = [dict(zip(modules, [2, 3, 1, 9])), dict.fromkeys(modules, 1)]
+        assert placer.calc_worst_wirelength(place) == 1
+        assert placer.calc_worst_wirelength_v("isolated", place) == 0
+
+        graph = placer.ugraph
+        assert isinstance(graph, nx.DiGraph)
+        assert list(graph) == modules
+        assert list(graph.neighbors("driver")) == ["a", "b"]
+        assert list(graph.predecessors("driver")) == ["a", "b"]
+        assert not graph.has_edge("a", "b")
+        assert graph["driver"]["a"] == {}
+        graph.add_edge("a", "isolated")
+        assert placer.calc_worst_wirelength_v("a", place) == 8
+
     def test_cost(self, mock_netlist: Any, mock_nnsconfig: Any) -> None:
         placer = NnsPlacer(mock_netlist, mock_nnsconfig)
         assert placer.cost(5, 0) == 5 * mock_nnsconfig.delta[0]

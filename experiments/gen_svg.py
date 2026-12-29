@@ -47,7 +47,7 @@ def header(gx: int, gy: int) -> list[str]:
         f'  <pattern id="pattern-circles" x="0" y="0" width="{P}" height="{P}" patternUnits="userSpaceOnUse">',
         "    <!-- Now let's draw the circle -->",
         "    <!-- We're going to define the `fill` in the CSS for flexible use -->",
-        f'    <circle class="cell" opacity="0.2" cx="20" cy="20" r="15" />',
+        '    <circle class="cell" opacity="0.2" cx="20" cy="20" r="15" />',
         "  </pattern>",
         "",
         "  <!-- Let's define the pattern -->",
